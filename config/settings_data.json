@@ -538,6 +538,18 @@
         "settings": {
           "menu_enable": false
         }
+      },
+      "dtc-snowfall": {
+        "type": "dtc-snowfall",
+        "settings": {
+          "enabled": true,
+          "desktop": 160,
+          "mobile": 45,
+          "opacity": 100,
+          "speed": 100,
+          "depth": 15,
+          "offset": 105
+        }
       }
     },
     "content_for_index": [],
