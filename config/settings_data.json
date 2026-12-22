@@ -543,7 +543,7 @@
         "type": "dtc-snowfall",
         "settings": {
           "enabled": true,
-          "desktop": 160,
+          "desktop": 190,
           "mobile": 45,
           "opacity": 100,
           "speed": 100,
