@@ -1,0 +1,2367 @@
+{% comment %}
+  =====================================================
+  DIGITAL TECHISTS
+  REALISTIC SOFT SNOWFALL V5
+  SNOW MOUNTAIN EDITION
+
+  Shopify Online Store 2.0
+  Berry Blues
+
+  Desktop + Tablet + Mobile
+  =====================================================
+{% endcomment %}
+
+{% assign s = section.settings %}
+
+{% unless request.page_type == 'cart' or request.page_type contains 'customers/' or request.page_type == 'password' or request.page_type == 'captcha' %}
+
+  {% if s.enabled %}
+
+    <dtc-soft-snow
+      data-desktop="{{ s.desktop }}"
+      data-mobile="{{ s.mobile }}"
+      data-opacity="{{ s.opacity }}"
+      data-depth="{{ s.depth }}"
+      data-speed="{{ s.speed | default: 100 }}"
+      style="--dtc-bottom: {{ s.offset }}px"
+    >
+
+      <canvas
+        id="DtcSnow-{{ section.id }}"
+        aria-hidden="true"
+        hidden
+      ></canvas>
+
+      <button
+        type="button"
+        aria-controls="DtcSnow-{{ section.id }}"
+        hidden
+      >
+        Hide Snow
+      </button>
+
+    </dtc-soft-snow>
+
+  {% endif %}
+
+{% endunless %}
+
+
+{% stylesheet %}
+
+/* =====================================================
+   01. MAIN CONTAINER
+   ===================================================== */
+
+.dtc-snow-section,
+dtc-soft-snow {
+  display: contents;
+}
+
+dtc-soft-snow [hidden] {
+  display: none !important;
+}
+
+
+/* =====================================================
+   02. FULL SCREEN SNOWFALL
+   ===================================================== */
+
+dtc-soft-snow canvas {
+  position: fixed;
+  inset: 0;
+
+  width: 100%;
+  height: 100%;
+
+  max-width: none;
+
+  z-index: calc(
+    var(--layer-menu-drawer, 18) + 1
+  );
+
+  pointer-events: none;
+  user-select: none;
+}
+
+
+/* =====================================================
+   03. SHOW AND HIDE SNOW BUTTON
+   ===================================================== */
+
+dtc-soft-snow button {
+  position: fixed;
+
+  left: 12px;
+
+  bottom: calc(
+    var(--dtc-bottom, 105px) +
+    env(safe-area-inset-bottom, 0px)
+  );
+
+  z-index: 6;
+
+  width: auto;
+  min-height: 40px;
+
+  padding: 8px 14px;
+
+  border: 1px solid #C8DCEB;
+  border-radius: 30px;
+
+  background: #FFFFFF;
+  color: #274969;
+
+  box-shadow:
+    0 3px 12px rgba(35, 73, 105, 0.10);
+
+  font: 600 13px/1.4 system-ui, sans-serif;
+
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+
+  cursor: pointer;
+}
+
+dtc-soft-snow button:hover {
+  background: #EDF7FF;
+}
+
+dtc-soft-snow button:focus-visible {
+  outline: 3px solid #2875B9;
+  outline-offset: 3px;
+}
+
+
+/* =====================================================
+   04. MOBILE OPTIMIZATION
+   ===================================================== */
+
+@media (max-width: 767px) {
+
+  dtc-soft-snow button {
+    font-size: 12px;
+    padding: 8px 12px;
+  }
+
+}
+
+
+/* =====================================================
+   05. ACCESSIBILITY
+   ===================================================== */
+
+@media print, (prefers-reduced-motion: reduce) {
+
+  dtc-soft-snow {
+    display: none !important;
+  }
+
+}
+
+{% endstylesheet %}
+
+
+{% javascript %}
+
+if (!customElements.get('dtc-soft-snow')) {
+
+  customElements.define(
+
+    'dtc-soft-snow',
+
+    class extends HTMLElement {
+
+      /* ===============================================
+         01. SHOPIFY SECTION CLEANUP
+         =============================================== */
+
+      disconnectedCallback() {
+        this.cleanup?.();
+      }
+
+
+      connectedCallback() {
+
+        /* Prevent duplicate snowfall */
+
+        if (
+          document.querySelector('dtc-soft-snow') !== this
+        ) {
+          return;
+        }
+
+
+        /* =============================================
+           02. INITIAL CONFIGURATION
+           ============================================= */
+
+        const canvas = this.querySelector('canvas');
+
+        const button = this.querySelector('button');
+
+        const ctx = canvas?.getContext('2d');
+
+        if (!ctx || !button) return;
+
+
+        const cfg = this.dataset;
+
+        const depth = Number(cfg.depth);
+
+        const speed = Number(cfg.speed) / 100;
+
+        const opacity = Number(cfg.opacity) / 100;
+
+
+        const motion = matchMedia(
+          '(prefers-reduced-motion: reduce)'
+        );
+
+
+        const events = new AbortController();
+
+        const opts = {
+          signal: events.signal
+        };
+
+
+        const key = 'dtc-snow-hidden';
+
+
+        const rand = (a, b) => {
+          return a + Math.random() * (b - a);
+        };
+
+
+        /* Customer snowfall preference */
+
+        let off = false;
+
+        try {
+
+          off = sessionStorage.getItem(key) === '1';
+
+        } catch {
+          /* Storage is optional */
+        }
+
+
+        /* =============================================
+           03. ANIMATION VARIABLES
+           ============================================= */
+
+        let w = 0;
+        let h = 0;
+
+        let frame;
+        let last;
+        let next;
+
+        let refresh = 0;
+
+        let flakes = [];
+        let edges = [];
+
+        let resize = true;
+        let dirty = true;
+        let blocked = false;
+
+
+        /* =============================================
+           04. REALISTIC SNOW PARTICLE TEXTURES
+           ============================================= */
+
+        function texture(soft) {
+
+          const tile = document.createElement('canvas');
+
+          tile.width = 48;
+          tile.height = 48;
+
+          const pen = tile.getContext('2d');
+
+
+          const g = pen.createRadialGradient(
+            24, 24, 0,
+            24, 24, 24
+          );
+
+
+          g.addColorStop(
+            0,
+            '#DFECF8'
+          );
+
+
+          /* Large blurred foreground snow */
+
+          if (soft) {
+
+            g.addColorStop(
+              0.36,
+              'rgba(202,222,241,0.58)'
+            );
+
+            g.addColorStop(
+              0.68,
+              'rgba(167,199,230,0.26)'
+            );
+
+          } else {
+
+
+            /* Small and medium sharp snow */
+
+            g.addColorStop(
+              0.48,
+              '#DFECF8'
+            );
+
+            g.addColorStop(
+              0.55,
+              '#D9EAFA'
+            );
+
+            g.addColorStop(
+              0.70,
+              'rgba(160,198,231,0.40)'
+            );
+
+          }
+
+
+          g.addColorStop(
+            1,
+            'rgba(160,198,231,0)'
+          );
+
+
+          pen.fillStyle = g;
+
+          pen.fillRect(0, 0, 48, 48);
+
+          return tile;
+
+        }
+
+
+        /* Create reusable textures once */
+
+        const sharp = texture(false);
+
+        const soft = texture(true);
+
+
+        /* =============================================
+           05. THREE DEPTH LAYERS OF SNOWFALL
+           ============================================= */
+
+        function makeFlake() {
+
+          const z = Math.random();
+
+          const near = z < 0.12;
+
+          const far = z > 0.57;
+
+
+          return {
+
+            /* Initial position */
+
+            x: rand(0, w),
+
+            y: rand(0, h),
+
+
+            /* Individual snowflake size */
+
+            d: (
+
+              near
+
+                ? rand(13, 24)
+
+                : far
+
+                  ? rand(2.4, 4.5)
+
+                  : rand(5, 8.5)
+
+            ) * (w < 768 ? 0.84 : 1),
+
+
+            /* Falling speed */
+
+            v: (
+
+              near
+
+                ? rand(145, 220)
+
+                : far
+
+                  ? rand(35, 72)
+
+                  : rand(78, 132)
+
+            ) * speed,
+
+
+            /* Individual opacity */
+
+            a: (
+
+              near
+
+                ? rand(0.23, 0.42)
+
+                : far
+
+                  ? rand(0.35, 0.65)
+
+                  : rand(0.78, 1)
+
+            ) * opacity,
+
+
+            /* Natural wind */
+
+            phase: rand(0, 6.28),
+
+            drift: rand(8, 26),
+
+
+            /* Snow texture */
+
+            image: near ? soft : sharp
+
+          };
+
+        }
+
+
+        /* =============================================
+           06. RESPONSIVE CANVAS DIMENSIONS
+           ============================================= */
+
+        function fit() {
+
+          const width = canvas.clientWidth;
+
+          const height = canvas.clientHeight;
+
+
+          if (!width || !height) return;
+
+
+          /* Limit rendering resolution */
+
+          const scale = Math.min(
+
+            window.devicePixelRatio || 1,
+
+            1.5,
+
+            Math.sqrt(
+              2000000 / (width * height)
+            )
+
+          );
+
+
+          canvas.width = Math.round(width * scale);
+
+          canvas.height = Math.round(height * scale);
+
+
+          ctx.setTransform(
+
+            canvas.width / width,
+
+            0,
+
+            0,
+
+            canvas.height / height,
+
+            0,
+
+            0
+
+          );
+
+
+          /* Preserve particle positions */
+
+          const changed =
+            (w < 768) !== (width < 768);
+
+
+          for (const p of flakes) {
+
+            p.x *= width / w;
+
+            p.y *= height / h;
+
+          }
+
+
+          w = width;
+
+          h = height;
+
+
+          /* Responsive particle quantity */
+
+          const count = w < 768
+
+            ? Number(cfg.mobile)
+
+            : Math.round(
+
+                Number(cfg.desktop) *
+
+                (w <= 1024 ? 0.6 : 1)
+
+              );
+
+
+          if (
+            changed ||
+            flakes.length !== count
+          ) {
+
+            flakes = Array.from(
+
+              { length: count },
+
+              makeFlake
+
+            );
+
+          }
+
+
+          resize = false;
+
+          dirty = true;
+
+        }
+
+
+        /* =============================================
+           07. PRODUCT BUTTON SNOW TARGETS
+           ============================================= */
+
+        const product = [
+
+          /* Berry Blues custom product buttons */
+
+          '.bb-btn',
+
+          '.bb-view-all',
+
+
+          /* Shopify product buttons */
+
+          '.add-to-cart-button',
+
+          '.quick-add__button',
+
+          '.product-form__submit',
+
+          'button[name="add"]',
+
+          '.accelerated-checkout-block'
+
+        ].join(',');
+
+
+        /* =============================================
+           08. GENERAL SNOW ACCUMULATION TARGETS
+           ============================================= */
+
+        const targets = [
+
+          product,
+
+          'h1',
+
+          'h2',
+
+          'a.button',
+
+          'a.btn',
+
+          'button.button',
+
+          'button.btn',
+
+
+          /* Existing Hertha Nest selectors */
+
+          '.hn-april__view-all',
+
+          '.hn-toys__view-all',
+
+          '.hn-reward__cta',
+
+
+          /* Additional manual accumulation class */
+
+          '.dtc-snow-cap'
+
+        ].join(',');
+
+
+        /* =============================================
+           09. HEADER LOGO, MENU AND ICON TARGETS
+           ============================================= */
+
+        const icons =
+
+          '.header-actions__action,' +
+
+          '.header__icon--menu';
+
+
+        const headerTargets =
+
+          '.header-logo__image,' +
+
+          '.menu-list__link-title,' +
+
+          icons;
+
+
+        /* =============================================
+           10. EXCLUDED ELEMENTS
+           ============================================= */
+
+        const skip = [
+
+          'dialog',
+
+          '[role="dialog"]',
+
+          '[hidden]',
+
+          '[inert]',
+
+          '[aria-hidden="true"]',
+
+          '.dtc-no-snow',
+
+          '.shopify-payment-button'
+
+        ].join(',');
+
+
+        /* Pause drawing during open overlays */
+
+        const overlays = [
+
+          'dialog[open]',
+
+          'header-drawer details[open]',
+
+          '#header-component [aria-controls="cart-drawer"][aria-expanded="true"]',
+
+          '#header-component .menu-list__disclosure[aria-expanded="true"]'
+
+        ].join(',');
+
+
+        /* =============================================
+           11. OBSERVE VISIBLE ELEMENTS
+           ============================================= */
+
+        const visible = new Set();
+
+        const levels = new WeakMap();
+
+
+        const observer = new IntersectionObserver(
+
+          entries => {
+
+            for (const e of entries) {
+
+              if (
+
+                e.isIntersecting &&
+
+                e.target.isConnected
+
+              ) {
+
+                visible.add(e.target);
+
+              } else {
+
+                visible.delete(e.target);
+
+              }
+
+            }
+
+            dirty = true;
+
+          }
+
+        );
+
+
+        /* =============================================
+           12. DETECT DYNAMIC PRODUCT CHANGES
+           ============================================= */
+
+        const changes = new MutationObserver(
+
+          records => {
+
+            for (const r of records) {
+
+
+              const sel = r.target.closest(
+
+                '#header-component'
+
+              )
+
+                ? headerTargets
+
+                : targets;
+
+
+              for (const node of r.addedNodes) {
+
+                if (
+
+                  node.nodeType !== 1 ||
+
+                  !node.isConnected
+
+                ) {
+
+                  continue;
+
+                }
+
+
+                if (node.matches(sel)) {
+
+                  observer.observe(node);
+
+                }
+
+
+                node.querySelectorAll(sel).forEach(
+
+                  el => observer.observe(el)
+
+                );
+
+              }
+
+            }
+
+
+            dirty = true;
+
+          }
+
+        );
+
+
+        /* =============================================
+           13. INITIALIZE SNOW SURFACES
+           ============================================= */
+
+        function watch() {
+
+          observer.disconnect();
+
+          changes.disconnect();
+
+          visible.clear();
+
+          edges = [];
+
+          dirty = true;
+
+
+          if (
+
+            !depth ||
+
+            canvas.hidden ||
+
+            document.hidden
+
+          ) {
+
+            return;
+
+          }
+
+
+          const areas = [
+
+            [
+
+              '#header-component',
+
+              headerTargets
+
+            ],
+
+            [
+
+              'main,#MainContent,[role="main"]',
+
+              targets
+
+            ]
+
+          ];
+
+
+          for (const [selector, items] of areas) {
+
+            const root = document.querySelector(
+
+              selector
+
+            );
+
+
+            if (!root) continue;
+
+
+            root.querySelectorAll(items).forEach(
+
+              el => observer.observe(el)
+
+            );
+
+
+            changes.observe(root, {
+
+              childList: true,
+
+              subtree: true
+
+            });
+
+          }
+
+        }
+
+
+        /* =============================================
+           14. DETECT EXACT ICON ARTWORK
+           ============================================= */
+
+        function iconBox(el, b) {
+
+          const svg = el.querySelector(
+
+            '.header-drawer-icon--open svg'
+
+          ) || el.querySelector('svg');
+
+
+          const r = svg?.getBoundingClientRect();
+
+
+          /* Fallback dimensions */
+
+          if (!r?.width || !r.height) {
+
+            return {
+
+              left: b.left + b.width / 2 - 9,
+
+              top: b.top + b.height / 2 - 9,
+
+              width: 18,
+
+              height: 18
+
+            };
+
+          }
+
+
+          const m = svg.getScreenCTM();
+
+
+          if (
+
+            !m ||
+
+            m.a <= 0 ||
+
+            m.d <= 0 ||
+
+            m.b ||
+
+            m.c
+
+          ) {
+
+            return r;
+
+          }
+
+
+          const box = svg.getBBox();
+
+
+          if (!box.width || !box.height) {
+
+            return r;
+
+          }
+
+
+          return {
+
+            left: m.e + box.x * m.a,
+
+            top: m.f + box.y * m.d,
+
+            width: box.width * m.a,
+
+            height: box.height * m.d
+
+          };
+
+        }
+
+
+        /* =============================================
+           15. MEASURE LOGO, MENU AND BUTTON POSITIONS
+           ============================================= */
+
+        function measure() {
+
+          edges = [];
+
+
+          const header = document.querySelector(
+
+            '#header-component'
+
+          );
+
+
+          const bar = header?.getBoundingClientRect();
+
+
+          for (const el of visible) {
+
+
+            /* Skip hidden elements */
+
+            if (
+
+              !el.isConnected ||
+
+              el.closest(skip)
+
+            ) {
+
+              continue;
+
+            }
+
+
+            if (
+
+              el.checkVisibility &&
+
+              !el.checkVisibility({
+
+                opacityProperty: true,
+
+                visibilityProperty: true
+
+              })
+
+            ) {
+
+              continue;
+
+            }
+
+
+            /* Identify element types */
+
+            const inBar = header?.contains(el);
+
+
+            const logo = el.matches(
+
+              '.header-logo__image'
+
+            );
+
+
+            const menu = el.matches(
+
+              '.menu-list__link-title'
+
+            );
+
+
+            const icon = el.matches(icons);
+
+
+            const title = el.matches(
+
+              'h1,h2,h3,h4,h5,h6'
+
+            );
+
+
+            /* Exclude unrelated forms and cards */
+
+            if (
+
+              !inBar &&
+
+              !el.matches(product) &&
+
+              el.closest(
+
+                'nav,form,product-card,.card-wrapper'
+
+              )
+
+            ) {
+
+              continue;
+
+            }
+
+
+            let b = el.getBoundingClientRect();
+
+
+            if (
+
+              b.width < 8 ||
+
+              b.height < 6 ||
+
+              b.top >= h ||
+
+              b.bottom <= 0
+
+            ) {
+
+              continue;
+
+            }
+
+
+            /* Measure menu labels and heading text */
+
+            if (menu || title) {
+
+              const range = document.createRange();
+
+              range.selectNodeContents(el);
+
+
+              b = Array.from(
+
+                range.getClientRects()
+
+              ).find(
+
+                r => r.width > 6
+
+              ) || b;
+
+            }
+
+
+            /* Detect exact icon position */
+
+            if (icon) {
+
+              b = iconBox(el, b);
+
+            }
+
+
+            /* Check whether element is covered */
+
+            const mid = b.left + b.width / 2;
+
+
+            const owner = el.closest(
+
+              '.menu-list__link,.header-logo'
+
+            ) || el;
+
+
+            const front = document.elementFromPoint(
+
+              mid,
+
+              b.top + Math.min(6, b.height / 2)
+
+            );
+
+
+            if (
+
+              !front ||
+
+              !owner.contains(front)
+
+            ) {
+
+              continue;
+
+            }
+
+
+            if (
+
+              !inBar &&
+
+              !title &&
+
+              b.height > 95 &&
+
+              !el.matches('.dtc-snow-cap')
+
+            ) {
+
+              continue;
+
+            }
+
+
+            /* =========================================
+               DEFAULT PRODUCT BUTTON SNOW
+               ========================================= */
+
+            let len = b.width - Math.min(
+
+              28,
+
+              b.width * 0.13
+
+            );
+
+
+            let y = b.top + 1;
+
+
+            let rise = Math.min(depth, 6);
+
+
+            /* =========================================
+               BERRY BLUES LOGO SNOW MOUNTAIN
+               ========================================= */
+
+            if (logo) {
+
+
+              /* Mountain width */
+
+              len = b.width * 0.46;
+
+
+              /* Mountain position */
+
+              y = b.top + 3.5;
+
+
+              /* Mountain height */
+
+              rise = Math.min(depth, 16);
+
+            }
+
+
+            /* =========================================
+               SEARCH, CART, ACCOUNT AND MENU ICONS
+               ========================================= */
+
+            else if (icon) {
+
+
+              /* Icon mountain width */
+
+              len = Math.max(
+
+                19,
+
+                Math.min(26, b.width + 7)
+
+              );
+
+
+              /* Icon mountain placement */
+
+              y = b.top - (
+
+                el.matches('.header__icon--menu')
+
+                  ? 1.5
+
+                  : 0.45
+
+              );
+
+
+              /* Icon mountain height */
+
+              rise = Math.min(
+
+                depth * 0.72,
+
+                11
+
+              );
+
+            }
+
+
+            /* =========================================
+               MENU LABELS AND HEADINGS
+               ========================================= */
+
+            else if (menu || title) {
+
+              len = b.width - 2;
+
+
+              y = b.top + b.height * 0.16;
+
+
+              rise = menu
+
+                ? Math.min(depth * 0.35, 5)
+
+                : depth;
+
+            }
+
+
+            /* Keep snow above payment wrapper */
+
+            else if (
+
+              el.matches('.accelerated-checkout-block')
+
+            ) {
+
+              y = b.top - 1;
+
+            }
+
+
+            /* =========================================
+               PREVENT HEADER OVERFLOW
+               ========================================= */
+
+            const boundary = bar
+
+              ? (
+
+                  inBar
+
+                    ? bar.top
+
+                    : bar.bottom
+
+                )
+
+              : 0;
+
+
+            rise = Math.min(
+
+              rise,
+
+              y -
+
+              Math.max(0, boundary) -
+
+              (logo ? 1.7 : 1)
+
+            );
+
+
+            if (
+
+              rise < 1 ||
+
+              y > h
+
+            ) {
+
+              continue;
+
+            }
+
+
+            const x = mid - len / 2;
+
+
+            /* =========================================
+               PROTECT CART QUANTITY BADGE
+               ========================================= */
+
+            const badge = icon && el.querySelector(
+
+              '.cart-bubble:not(.visually-hidden)'
+
+            );
+
+
+            if (badge?.offsetWidth) {
+
+              len = Math.min(
+
+                len,
+
+                badge.getBoundingClientRect().left -
+
+                x -
+
+                1
+
+              );
+
+            }
+
+
+            if (len < 6) continue;
+
+
+            /* Individual accumulation state */
+
+            if (!levels.has(el)) {
+
+              levels.set(el, {
+
+                value: 0
+
+              });
+
+            }
+
+
+            edges.push({
+
+              x,
+
+              y,
+
+              len,
+
+              rise,
+
+              peak: logo || icon,
+
+              state: levels.get(el)
+
+            });
+
+          }
+
+        }
+
+
+        /* =============================================
+           16. THREE-PEAK SNOW MOUNTAIN DESIGN
+           ============================================= */
+
+        const ridge = [
+
+          0,
+
+          0.18,
+
+          0.35,
+
+          0.55,
+
+          0.62,
+
+          0.52,
+
+          0.43,
+
+          0.59,
+
+          0.82,
+
+          1,
+
+          0.94,
+
+          0.74,
+
+          0.54,
+
+          0.42,
+
+          0.57,
+
+          0.65,
+
+          0.49,
+
+          0.28,
+
+          0
+
+        ];
+
+
+        /* =============================================
+           17. CALCULATE SNOW SURFACE HEIGHT
+           ============================================= */
+
+        function surface(e, t) {
+
+          let height;
+
+
+          /* Mountain-shaped snow */
+
+          if (e.peak) {
+
+            const p = Math.max(
+
+              0,
+
+              Math.min(1, t)
+
+            ) * (ridge.length - 1);
+
+
+            const i = Math.min(
+
+              Math.floor(p),
+
+              ridge.length - 2
+
+            );
+
+
+            height =
+
+              ridge[i] +
+
+              (ridge[i + 1] - ridge[i]) *
+
+              (p - i);
+
+
+          } else {
+
+
+            /* Soft snow on buttons and menu labels */
+
+            const r = t * e.len;
+
+
+            const taper = Math.min(
+
+              1,
+
+              r / 9,
+
+              (e.len - r) / 9
+
+            );
+
+
+            height = taper * (
+
+              0.76 +
+
+              0.15 * Math.sin(r / 15 + e.len) +
+
+              0.09 * Math.sin(r / 6)
+
+            );
+
+          }
+
+
+          return (
+
+            e.y -
+
+            height *
+
+            e.rise *
+
+            e.state.value
+
+          );
+
+        }
+
+
+        /* =============================================
+           18. DRAW SNOW ACCUMULATION
+           ============================================= */
+
+        function drawEdge(e, dt) {
+
+
+          /* Build snow over six seconds */
+
+          e.state.value = Math.min(
+
+            1,
+
+            e.state.value + dt / 6
+
+          );
+
+
+          const size = e.rise * e.state.value;
+
+
+          if (size < 0.35) return;
+
+
+          const {
+
+            x,
+
+            y,
+
+            len,
+
+            peak
+
+          } = e;
+
+
+          const n = peak
+
+            ? ridge.length - 1
+
+            : Math.ceil(len / 4);
+
+
+          /* =========================================
+             WHITE AND ICE BLUE SNOW GRADIENT
+             ========================================= */
+
+          const paint = ctx.createLinearGradient(
+
+            0,
+
+            y - size,
+
+            0,
+
+            y + 1
+
+          );
+
+
+          /* White upper snow */
+
+          paint.addColorStop(
+
+            0,
+
+            '#FFFFFF'
+
+          );
+
+
+          /* Soft snowy centre */
+
+          paint.addColorStop(
+
+            0.48,
+
+            '#F4FBFF'
+
+          );
+
+
+          /* Icy blue lower surface */
+
+          paint.addColorStop(
+
+            1,
+
+            peak ? '#95D0F5' : '#C6E7FA'
+
+          );
+
+
+          /* =========================================
+             DRAW MOUNTAIN SURFACE
+             ========================================= */
+
+          ctx.beginPath();
+
+          ctx.moveTo(x, y);
+
+
+          for (let i = 1; i <= n; i++) {
+
+            ctx.lineTo(
+
+              x + len * i / n,
+
+              surface(e, i / n)
+
+            );
+
+          }
+
+
+          /* Natural lower snow overhang */
+
+          ctx.quadraticCurveTo(
+
+            x + len * 0.75,
+
+            y + 1.5,
+
+            x + len * 0.51,
+
+            y
+
+          );
+
+
+          ctx.quadraticCurveTo(
+
+            x + len * 0.21,
+
+            y + 1.2,
+
+            x,
+
+            y
+
+          );
+
+
+          ctx.closePath();
+
+
+          /* Snow surface fill */
+
+          ctx.fillStyle = paint;
+
+          ctx.fill();
+
+
+          /* Smooth rounded snow edges */
+
+          ctx.lineJoin = 'round';
+
+
+          ctx.lineWidth = peak
+
+            ? 0.95
+
+            : 0.7;
+
+
+          ctx.strokeStyle = peak
+
+            ? '#75B6E0'
+
+            : '#9AC8E5';
+
+
+          ctx.stroke();
+
+
+          /* =========================================
+             MOUNTAIN SIDE SHADING
+             ========================================= */
+
+          if (peak && size > 3) {
+
+            ctx.beginPath();
+
+
+            ctx.moveTo(
+
+              x + len * 0.50,
+
+              y - size * 0.90
+
+            );
+
+
+            ctx.lineTo(
+
+              x + len * 0.68,
+
+              y - size * 0.22
+
+            );
+
+
+            ctx.lineTo(
+
+              x + len * 0.55,
+
+              y - size * 0.38
+
+            );
+
+
+            ctx.fillStyle =
+
+              'rgba(76,159,216,0.38)';
+
+
+            ctx.fill();
+
+          }
+
+        }
+
+
+        /* =============================================
+           19. OPTIMIZED SNOWFALL ANIMATION
+           ============================================= */
+
+        function tick(now) {
+
+
+          frame = requestAnimationFrame(tick);
+
+
+          /* Approximately 30 FPS */
+
+          if (now < next) return;
+
+
+          const dt = Math.min(
+
+            0.075,
+
+            (now - last) / 1000
+
+          );
+
+
+          last = now;
+
+
+          next = Math.max(
+
+            next + 1000 / 30,
+
+            now + 1
+
+          );
+
+
+          if (resize) fit();
+
+          if (resize) return;
+
+
+          /* =========================================
+             DETECT OPEN MENUS AND DRAWERS
+             ========================================= */
+
+          if (
+
+            dirty ||
+
+            now >= refresh
+
+          ) {
+
+
+            blocked = !!document.querySelector(
+
+              overlays
+
+            );
+
+
+            if (blocked) {
+
+              ctx.clearRect(
+
+                0,
+
+                0,
+
+                w,
+
+                h
+
+              );
+
+            } else if (depth) {
+
+              measure();
+
+            }
+
+
+            dirty = false;
+
+
+            refresh = now + 750;
+
+          }
+
+
+          if (blocked) return;
+
+
+          /* Clear previous frame */
+
+          ctx.clearRect(
+
+            0,
+
+            0,
+
+            w,
+
+            h
+
+          );
+
+
+          ctx.globalAlpha = 1;
+
+
+          /* Draw accumulated snow */
+
+          for (const e of edges) {
+
+            drawEdge(e, dt);
+
+          }
+
+
+          /* =========================================
+             ANIMATE INDIVIDUAL SNOW PARTICLES
+             ========================================= */
+
+          for (const p of flakes) {
+
+
+            const before =
+
+              p.y + p.d * 0.28;
+
+
+            /* Vertical falling movement */
+
+            p.y += dt * p.v;
+
+
+            /* Natural wind movement */
+
+            p.x += dt * speed * (
+
+              4 +
+
+              p.drift *
+
+              Math.sin(
+
+                now / 1200 + p.phase
+
+              )
+
+            );
+
+
+            /* Screen boundaries */
+
+            if (p.x > w + 12) {
+
+              p.x = -12;
+
+            }
+
+
+            if (p.x < -12) {
+
+              p.x = w + 12;
+
+            }
+
+
+            /* =======================================
+               SNOW LANDING DETECTION
+               ======================================= */
+
+            let landed = false;
+
+
+            for (const e of edges) {
+
+
+              if (
+
+                p.x < e.x ||
+
+                p.x > e.x + e.len
+
+              ) {
+
+                continue;
+
+              }
+
+
+              /* Calculate mountain surface */
+
+              const top = surface(
+
+                e,
+
+                (p.x - e.x) / e.len
+
+              );
+
+
+              if (
+
+                before < top &&
+
+                p.y + p.d * 0.28 >= top
+
+              ) {
+
+
+                /* Increase snow after landing */
+
+                e.state.value = Math.min(
+
+                  1,
+
+                  e.state.value +
+
+                  (e.peak ? 0.10 : 0.04)
+
+                );
+
+
+                landed = true;
+
+                break;
+
+              }
+
+            }
+
+
+            /* =======================================
+               RECYCLE SNOW PARTICLES
+               ======================================= */
+
+            if (
+
+              landed ||
+
+              p.y > h + 12
+
+            ) {
+
+              p.x = rand(0, w);
+
+              p.y = -rand(12, 60);
+
+              continue;
+
+            }
+
+
+            /* Draw falling snow */
+
+            ctx.globalAlpha = p.a;
+
+
+            ctx.drawImage(
+
+              p.image,
+
+              p.x - p.d / 2,
+
+              p.y - p.d / 2,
+
+              p.d,
+
+              p.d
+
+            );
+
+          }
+
+        }
+
+
+        /* =============================================
+           20. START AND STOP SNOWFALL
+           ============================================= */
+
+        function update() {
+
+          cancelAnimationFrame(frame);
+
+
+          button.hidden = motion.matches;
+
+
+          button.textContent = off
+
+            ? 'Show Snow'
+
+            : 'Hide Snow';
+
+
+          canvas.hidden = off || motion.matches;
+
+
+          watch();
+
+
+          if (
+
+            canvas.hidden ||
+
+            document.hidden
+
+          ) {
+
+            return;
+
+          }
+
+
+          resize = true;
+
+
+          last = next = performance.now();
+
+
+          frame = requestAnimationFrame(tick);
+
+        }
+
+
+        /* =============================================
+           21. UPDATE ELEMENT POSITIONS
+           ============================================= */
+
+        function invalidate() {
+
+          dirty = true;
+
+        }
+
+
+        /* =============================================
+           22. CUSTOMER SHOW AND HIDE BUTTON
+           ============================================= */
+
+        button.addEventListener(
+
+          'click',
+
+          () => {
+
+            off = !off;
+
+
+            try {
+
+              sessionStorage.setItem(
+
+                key,
+
+                off ? '1' : '0'
+
+              );
+
+            } catch {
+              /* Storage is optional */
+            }
+
+
+            update();
+
+          },
+
+          opts
+
+        );
+
+
+        /* =============================================
+           23. RESPONSIVE RESIZE
+           ============================================= */
+
+        window.addEventListener(
+
+          'resize',
+
+          () => {
+
+            resize = true;
+
+          },
+
+          opts
+
+        );
+
+
+        /* =============================================
+           24. STICKY HEADER AND SCROLL SUPPORT
+           ============================================= */
+
+        window.addEventListener(
+
+          'scroll',
+
+          invalidate,
+
+          {
+
+            ...opts,
+
+            capture: true,
+
+            passive: true
+
+          }
+
+        );
+
+
+        /* =============================================
+           25. MENU AND DRAWER SUPPORT
+           ============================================= */
+
+        document.addEventListener(
+
+          'toggle',
+
+          invalidate,
+
+          {
+
+            ...opts,
+
+            capture: true
+
+          }
+
+        );
+
+
+        document.addEventListener(
+
+          'click',
+
+          invalidate,
+
+          opts
+
+        );
+
+
+        document.addEventListener(
+
+          'transitionend',
+
+          invalidate,
+
+          opts
+
+        );
+
+
+        /* =============================================
+           26. PAUSE WHEN TAB IS INACTIVE
+           ============================================= */
+
+        document.addEventListener(
+
+          'visibilitychange',
+
+          update,
+
+          opts
+
+        );
+
+
+        /* =============================================
+           27. SHOPIFY THEME EDITOR SUPPORT
+           ============================================= */
+
+        document.addEventListener(
+
+          'shopify:section:load',
+
+          watch,
+
+          opts
+
+        );
+
+
+        /* =============================================
+           28. REDUCED MOTION SUPPORT
+           ============================================= */
+
+        motion.addEventListener(
+
+          'change',
+
+          update,
+
+          opts
+
+        );
+
+
+        /* =============================================
+           29. CLEANUP
+           ============================================= */
+
+        this.cleanup = () => {
+
+          cancelAnimationFrame(frame);
+
+          observer.disconnect();
+
+          changes.disconnect();
+
+          events.abort();
+
+        };
+
+
+        /* =============================================
+           30. INITIALIZE SNOWFALL
+           ============================================= */
+
+        update();
+
+      }
+
+    }
+
+  );
+
+}
+
+{% endjavascript %}
+
+
+{% schema %}
+{
+  "name": "Festive snowfall",
+  "class": "dtc-snow-section",
+  "limit": 1,
+  "settings": [
+    {
+      "type": "checkbox",
+      "id": "enabled",
+      "label": "Enable snowfall",
+      "default": true
+    },
+    {
+      "type": "range",
+      "id": "desktop",
+      "label": "Desktop flakes",
+      "min": 10,
+      "max": 250,
+      "step": 5,
+      "default": 160,
+      "info": "Tablets use 60% of this count."
+    },
+    {
+      "type": "range",
+      "id": "mobile",
+      "label": "Mobile flakes",
+      "min": 5,
+      "max": 65,
+      "step": 1,
+      "default": 45
+    },
+    {
+      "type": "range",
+      "id": "opacity",
+      "label": "Opacity",
+      "min": 10,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "default": 95
+    },
+    {
+      "type": "range",
+      "id": "speed",
+      "label": "Fall speed",
+      "min": 40,
+      "max": 160,
+      "step": 5,
+      "unit": "%",
+      "default": 100
+    },
+    {
+      "type": "range",
+      "id": "depth",
+      "label": "Snow buildup",
+      "min": 0,
+      "max": 18,
+      "step": 1,
+      "unit": "px",
+      "default": 15,
+      "info": "Use 15 px for mountains. Set to 0 for falling snow only."
+    },
+    {
+      "type": "range",
+      "id": "offset",
+      "label": "Button distance from bottom",
+      "min": 10,
+      "max": 200,
+      "step": 5,
+      "unit": "px",
+      "default": 105
+    }
+  ],
+  "presets": [
+    {
+      "name": "Festive snowfall"
+    }
+  ]
+}
+{% endschema %}
