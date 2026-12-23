@@ -46,7 +46,7 @@
         "product_variant_picker": {
           "type": "product_variant_picker",
           "settings": {
-            "picker_type": "dropdown",
+            "picker_type": "button",
             "color_picker_type": "color_swatch"
           }
         },
