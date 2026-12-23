@@ -47,7 +47,7 @@
           "type": "product_variant_picker",
           "settings": {
             "picker_type": "button",
-            "color_picker_type": "color_swatch"
+            "color_picker_type": "variant_image"
           }
         },
         "product_buy_buttons": {
